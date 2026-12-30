@@ -8,17 +8,21 @@ from pathlib import Path
 from typing import Dict, List, Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, EmailStr
 
 BASE_DIR = Path(__file__).resolve().parent
 
+_enable_docs = os.getenv("ADX_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
 asgi_app = FastAPI(
-    title="Abdulrazaq Adeyemi | Cybersecurity Practitioner & Founder of ADX Group",
-    description="Professional cybersecurity portfolio of Abdulrazaq Adeyemi and the developing ADX Group venture.",
-    version="1.0.0",
+    title="ADX Group | Independent B2B Security & Cloud Engineering",
+    description="Independent cybersecurity and cloud-hardening contractor for B2B SaaS, IaaS, and PaaS engineering teams.",
+    version="1.1.0",
+    docs_url="/docs" if _enable_docs else None,
+    redoc_url="/redoc" if _enable_docs else None,
+    openapi_url="/openapi.json" if _enable_docs else None,
 )
 # Vercel's Python runtime looks for the conventional `app` entrypoint.
 app = asgi_app
@@ -43,7 +47,7 @@ async def add_security_headers(request: Request, call_next):
             "Referrer-Policy": "strict-origin-when-cross-origin",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
             "Content-Security-Policy": (
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
                 "font-src 'self'; img-src 'self' data:; connect-src 'self'; "
                 "frame-ancestors 'none'; object-src 'none'; base-uri 'self';"
             ),
@@ -55,22 +59,65 @@ async def add_security_headers(request: Request, call_next):
 class ContactRequest(BaseModel):
     name: str
     email: EmailStr
-    scope: Literal["Perimeter Audit", "Pipeline Hardening", "Guild Collaboration"]
+    scope: Literal[
+        "SaaS / Perimeter Audit",
+        "IaaS / Cloud Hardening",
+        "PaaS / Pipeline Hardening",
+        "Custom Security / Engineering Review",
+    ]
     message: str
     website: str = ""
 
 
 _contact_timestamps: Dict[str, List[float]] = {}
+_RATE_LIMIT_WINDOW_SECONDS = 600
+_RATE_LIMIT_MAX_REQUESTS = 3
+_RATE_LIMIT_MAX_TRACKED_KEYS = 1000
+
+
+def _client_ip(request: Request) -> str:
+    # Prefer Vercel's edge-populated client IP header when deployed on Vercel.
+    for header in ("x-vercel-forwarded-for", "x-forwarded-for"):
+        forwarded = request.headers.get(header, "")
+        if forwarded:
+            first_hop = forwarded.split(",", 1)[0].strip()
+            if first_hop:
+                return first_hop
+    return request.client.host if request.client else "unknown"
+
+
+def _prune_rate_limit_state(now: float) -> None:
+    stale_keys = [
+        key
+        for key, stamps in _contact_timestamps.items()
+        if not stamps or (now - max(stamps)) >= _RATE_LIMIT_WINDOW_SECONDS
+    ]
+    for key in stale_keys:
+        _contact_timestamps.pop(key, None)
+    if len(_contact_timestamps) > _RATE_LIMIT_MAX_TRACKED_KEYS:
+        ordered = sorted(
+            _contact_timestamps.items(),
+            key=lambda item: max(item[1]) if item[1] else 0.0,
+        )
+        excess = len(_contact_timestamps) - _RATE_LIMIT_MAX_TRACKED_KEYS
+        for key, _ in ordered[:excess]:
+            _contact_timestamps.pop(key, None)
 
 
 def _limited(client_key: str) -> bool:
     now = time.time()
-    recent = [stamp for stamp in _contact_timestamps.get(client_key, []) if now - stamp < 600]
-    if len(recent) >= 3:
+    recent = [
+        stamp
+        for stamp in _contact_timestamps.get(client_key, [])
+        if now - stamp < _RATE_LIMIT_WINDOW_SECONDS
+    ]
+    if len(recent) >= _RATE_LIMIT_MAX_REQUESTS:
         _contact_timestamps[client_key] = recent
         return False
     recent.append(now)
     _contact_timestamps[client_key] = recent
+    if len(_contact_timestamps) > _RATE_LIMIT_MAX_TRACKED_KEYS:
+        _prune_rate_limit_state(now)
     return True
 
 
@@ -83,6 +130,53 @@ async def home(request: Request):
     )
 
 
+@asgi_app.get("/explorer", response_class=HTMLResponse)
+async def explorer():
+    explorer_index = BASE_DIR / "static" / "explorer" / "index.html"
+    if not explorer_index.is_file():
+        raise HTTPException(status_code=404, detail="Infrastructure Explorer bundle not built.")
+    return FileResponse(explorer_index, media_type="text/html; charset=utf-8")
+
+
+@asgi_app.get("/privacy", response_class=HTMLResponse)
+async def privacy(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="privacy.html",
+        context={"request": request},
+    )
+
+
+@asgi_app.get("/terms", response_class=HTMLResponse)
+async def terms(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="terms.html",
+        context={"request": request},
+    )
+
+
+@asgi_app.get("/trust", response_class=HTMLResponse)
+async def trust(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="trust.html",
+        context={"request": request},
+    )
+
+
+@asgi_app.get("/.well-known/security.txt", response_class=PlainTextResponse)
+async def security_txt():
+    return PlainTextResponse(
+        "Contact: mailto:contact@adxgroup.tech\n"
+        "Expires: 2027-12-27T00:00:00Z\n"
+        "Preferred-Languages: en\n"
+        "Canonical: https://adxgroup.tech/.well-known/security.txt\n"
+        "Policy: https://adxgroup.tech/trust#vulnerability-disclosure\n",
+        media_type="text/plain; charset=utf-8",
+    )
+
+
 @asgi_app.get("/api/health")
 async def health():
     return {"status": "ok", "service": "adxgroup-portfolio"}
@@ -91,12 +185,16 @@ async def health():
 @asgi_app.post("/api/contact")
 async def contact(request: Request, payload: ContactRequest):
     if payload.website:
-        return {"ok": True, "message": "Thanks — I’ll get back to you soon."}
-    if not _limited(request.client.host if request.client else "unknown"):
+        return {"ok": True, "message": "Thank you. Your scoped enquiry has been received."}
+    if not _limited(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Too many messages. Please try again later.")
-    if not payload.name.strip() or not payload.message.strip():
+    clean_name = " ".join(payload.name.splitlines()).strip()
+    clean_message = payload.message.strip()
+    if not clean_name or not clean_message:
         raise HTTPException(status_code=400, detail="Name and message are required.")
-    if len(payload.message.strip()) > 2000:
+    if len(clean_name) > 120:
+        raise HTTPException(status_code=400, detail="Name must be under 120 characters.")
+    if len(clean_message) > 2000:
         raise HTTPException(status_code=400, detail="Message must be under 2,000 characters.")
     gmail_user = os.getenv("GMAIL_USER", "").strip()
     gmail_password = os.getenv("GMAIL_APP_PASSWORD", "").strip()
@@ -123,12 +221,12 @@ async def contact(request: Request, payload: ContactRequest):
     email["From"] = smtp_username
     email["To"] = "contact@adxgroup.tech"
     email["Reply-To"] = str(payload.email)
-    email["Subject"] = f"{payload.scope} inquiry from {payload.name.strip()}"
+    email["Subject"] = f"{payload.scope} inquiry from {clean_name}"
     email.set_content(
-        f"Name: {payload.name.strip()}\n"
+        f"Name: {clean_name}\n"
         f"Email: {payload.email}\n\n"
         f"Scope: {payload.scope}\n\n"
-        f"Message:\n{payload.message.strip()}\n"
+        f"Message:\n{clean_message}\n"
     )
     try:
         if smtp_security == "tls":
@@ -144,7 +242,7 @@ async def contact(request: Request, payload: ContactRequest):
             status_code=502,
             detail="The message could not be delivered. Please email contact@adxgroup.tech directly.",
         ) from exc
-    return {"ok": True, "message": "Thanks — I’ll get back to you soon."}
+    return {"ok": True, "message": "Thank you. Your scoped enquiry has been received."}
 
 
 @asgi_app.get("/robots.txt", response_class=PlainTextResponse)
@@ -157,7 +255,12 @@ async def sitemap():
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        "<url><loc>https://adxgroup.tech/</loc></url></urlset>",
+        "<url><loc>https://adxgroup.tech/</loc></url>"
+        "<url><loc>https://adxgroup.tech/explorer</loc></url>"
+        "<url><loc>https://adxgroup.tech/trust</loc></url>"
+        "<url><loc>https://adxgroup.tech/privacy</loc></url>"
+        "<url><loc>https://adxgroup.tech/terms</loc></url>"
+        "</urlset>",
         media_type="application/xml",
     )
 

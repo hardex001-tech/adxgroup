@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
-  <title id="title">ADX Group</title>
-  <rect width="64" height="64" rx="14" fill="#17231d"/>
-  <path fill="#f9faf7" d="M8 8h17v7H15v34h10v7H8V8Zm48 0v48h-8V15h-9V8h17Z"/>
-  <path fill="#d8663b" d="m32 18 7 7-7 7-7-7 7-7Zm0 14 7 7-7 7-7-7 7-7Zm-7-7 7-7 7 7-7 7-7-7Zm14 0 7-7 7 7-7 7-7-7Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="adx-fav-title">
+  <title id="adx-fav-title">ADX Group</title>
+  <rect width="64" height="64" rx="14" fill="#101D33"/>
+  <path d="M32 13L50 49H40.5L32 31.5L23.5 49H14L32 13Z" fill="#FFFFFF"/>
+  <path d="M32 35.5L38 49H26L32 35.5Z" fill="#245BDB"/>
 </svg>

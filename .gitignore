@@ -5,3 +5,11 @@ __pycache__/
 venv/
 .venv/
 data/
+
+# Private internal projects, architecture docs, and local review artifacts (never publish to public website repo)
+.vscode/
+adxgroup-operations/
+ADX-OPERATIONS-ARCHITECTURE.md
+prototypes/
+reviews/
+requirements.lock
